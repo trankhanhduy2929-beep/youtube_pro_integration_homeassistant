@@ -21,6 +21,9 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     EntitySelector,
     EntitySelectorConfig,
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
@@ -37,7 +40,15 @@ from .api import (
     YouTubeProCannotConnect,
     YouTubeProInvalidAuth,
 )
-from .const import CONF_DEFAULT_ENTITY_ID, CONF_TOKEN, DEFAULT_URL, DOMAIN
+from .const import (
+    CONF_DEFAULT_ENTITY_ID,
+    CONF_SEARCH_SOURCE,
+    CONF_TOKEN,
+    DEFAULT_SEARCH_SOURCE,
+    DEFAULT_URL,
+    DOMAIN,
+    SEARCH_SOURCES,
+)
 
 
 def normalize_base_url(value: str) -> str:
@@ -59,6 +70,33 @@ def normalize_base_url(value: str) -> str:
     return urlunsplit((parsed.scheme, parsed.netloc, "", "", ""))
 
 
+SEARCH_SOURCE_LABELS = {
+    "youtube": "YouTube",
+    "zing": "Zing MP3",
+    "nhaccuatui": "NhacCuaTui",
+    "radio": "Radio Browser",
+    "podcast": "Podcast",
+}
+
+
+def normalize_search_source(value: Any) -> str:
+    """Return a supported Media Browser search source."""
+    source = str(value or "").strip().casefold()
+    return source if source in SEARCH_SOURCES else DEFAULT_SEARCH_SOURCE
+
+
+def search_source_selector() -> SelectSelector:
+    """Return the search source selector."""
+    return SelectSelector(
+        SelectSelectorConfig(
+            options=[
+                SelectOptionDict(value=source, label=SEARCH_SOURCE_LABELS[source])
+                for source in SEARCH_SOURCES
+            ]
+        )
+    )
+
+
 def user_schema(default_url: str = DEFAULT_URL) -> vol.Schema:
     """Return the config form schema."""
     return vol.Schema(
@@ -72,6 +110,9 @@ def user_schema(default_url: str = DEFAULT_URL) -> vol.Schema:
             vol.Optional(CONF_DEFAULT_ENTITY_ID): EntitySelector(
                 EntitySelectorConfig(domain="media_player")
             ),
+            vol.Optional(
+                CONF_SEARCH_SOURCE, default=DEFAULT_SEARCH_SOURCE
+            ): search_source_selector(),
         }
     )
 
@@ -100,7 +141,9 @@ class YouTubeProConfigFlow(ConfigFlow, domain=DOMAIN):
         if not candidates:
             raise YouTubeProCannotConnect("Không tìm thấy YouTube Pro add-on")
 
-        async def probe(url: str) -> tuple[str, dict[str, Any] | None, Exception | None]:
+        async def probe(
+            url: str,
+        ) -> tuple[str, dict[str, Any] | None, Exception | None]:
             try:
                 return url, await self._validate(url, token, timeout=5), None
             except Exception as error:  # noqa: BLE001 - probe all local candidates
@@ -153,7 +196,11 @@ class YouTubeProConfigFlow(ConfigFlow, domain=DOMAIN):
                         CONF_DEFAULT_ENTITY_ID: str(
                             user_input.get(CONF_DEFAULT_ENTITY_ID) or ""
                         ),
+                        CONF_SEARCH_SOURCE: normalize_search_source(
+                            user_input.get(CONF_SEARCH_SOURCE)
+                        ),
                         "api_version": health.get("api_version", 1),
+                        "addon_version": str(health.get("version") or ""),
                     },
                 )
 
@@ -194,6 +241,7 @@ class YouTubeProConfigFlow(ConfigFlow, domain=DOMAIN):
                         **entry.data,
                         CONF_TOKEN: token,
                         "api_version": health.get("api_version", 1),
+                        "addon_version": str(health.get("version") or ""),
                     },
                 )
 
@@ -226,6 +274,10 @@ class YouTubeProOptionsFlow(OptionsFlow):
             or self.config_entry.data.get(CONF_DEFAULT_ENTITY_ID)
             or ""
         )
+        current_source = normalize_search_source(
+            self.config_entry.options.get(CONF_SEARCH_SOURCE)
+            or self.config_entry.data.get(CONF_SEARCH_SOURCE)
+        )
         key = (
             vol.Optional(CONF_DEFAULT_ENTITY_ID, default=current)
             if current
@@ -235,9 +287,10 @@ class YouTubeProOptionsFlow(OptionsFlow):
             step_id="init",
             data_schema=vol.Schema(
                 {
-                    key: EntitySelector(
-                        EntitySelectorConfig(domain="media_player")
-                    )
+                    key: EntitySelector(EntitySelectorConfig(domain="media_player")),
+                    vol.Optional(
+                        CONF_SEARCH_SOURCE, default=current_source
+                    ): search_source_selector(),
                 }
             ),
         )

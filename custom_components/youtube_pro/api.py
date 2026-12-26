@@ -66,7 +66,14 @@ class YouTubeProApi:
                 json=payload,
                 timeout=ClientTimeout(total=timeout),
             ) as response:
-                data = await self._json_response(response)
+                try:
+                    data = await self._json_response(response)
+                except YouTubeProApiError:
+                    if response.status in (404, 405):
+                        raise YouTubeProApiError(
+                            "Add-on chưa hỗ trợ API này; hãy cập nhật YouTube Pro add-on 5.25.0 trở lên"
+                        ) from None
+                    raise
                 if response.status in (401, 403):
                     raise YouTubeProInvalidAuth(
                         data.get("error") or "Integration token không hợp lệ"
@@ -85,9 +92,7 @@ class YouTubeProApi:
 
     async def async_health(self, *, timeout: int = 10) -> dict[str, Any]:
         """Validate the endpoint and token."""
-        return await self._request(
-            "GET", "/api/integration/health", timeout=timeout
-        )
+        return await self._request("GET", "/api/integration/health", timeout=timeout)
 
     async def async_status(self) -> dict[str, Any]:
         """Fetch coordinator data."""
@@ -103,21 +108,25 @@ class YouTubeProApi:
         *,
         media_kind: str = "audio",
         track: dict[str, Any] | None = None,
+        entities: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Play one YouTube URL."""
+        """Play one URL on one speaker or a synchronized speaker group."""
         normalized_kind = self._normalize_media_kind(media_kind)
         request_track = dict(track or {})
         request_track.setdefault("url", url)
         request_track.setdefault("title", title)
         request_track.setdefault("media_kind", normalized_kind)
         payload: dict[str, Any] = {
-            "entity_id": entity_id,
             "url": url,
             "title": title,
             "repeat": repeat,
             "shuffle": shuffle,
             "source_name": "Home Assistant service",
         }
+        if entities:
+            payload["entities"] = list(entities)
+        else:
+            payload["entity_id"] = entity_id
         if normalized_kind == "video" or track is not None:
             payload.update(
                 {
@@ -139,18 +148,24 @@ class YouTubeProApi:
         index: int,
         repeat: str,
         shuffle: bool,
+        *,
+        entities: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Play a stored add-on playlist."""
+        """Play a stored add-on playlist on one speaker or a group."""
+        payload: dict[str, Any] = {
+            "playlist_name": playlist_name,
+            "index": index,
+            "repeat": repeat,
+            "shuffle": shuffle,
+        }
+        if entities:
+            payload["entities"] = list(entities)
+        else:
+            payload["entity_id"] = entity_id
         return await self._request(
             "POST",
             "/api/integration/play-playlist",
-            payload={
-                "entity_id": entity_id,
-                "playlist_name": playlist_name,
-                "index": index,
-                "repeat": repeat,
-                "shuffle": shuffle,
-            },
+            payload=payload,
             timeout=90,
         )
 
@@ -213,17 +228,13 @@ class YouTubeProApi:
         if entity_id:
             params["entity_id"] = entity_id
         query = urlencode(params)
-        return await self._request(
-            "GET", f"/api/integration/queue?{query}", timeout=15
-        )
+        return await self._request("GET", f"/api/integration/queue?{query}", timeout=15)
 
     async def async_queue_view(self, entity_id: str | None = None) -> dict[str, Any]:
         """Fetch the queue view, including the current item when available."""
         query = urlencode({"entity_id": entity_id}) if entity_id else ""
         suffix = f"?{query}" if query else ""
-        return await self._request(
-            "GET", f"/api/integration/queue{suffix}", timeout=15
-        )
+        return await self._request("GET", f"/api/integration/queue{suffix}", timeout=15)
 
     async def async_start_radio(
         self,
@@ -310,6 +321,65 @@ class YouTubeProApi:
             "/api/integration/resolve",
             payload=payload,
             timeout=90,
+        )
+
+    async def async_source_search(
+        self,
+        source: str,
+        query: str,
+        *,
+        offset: int = 0,
+        limit: int = 20,
+        media_kind: str = "audio",
+    ) -> dict[str, Any]:
+        """Search a catalog source through the add-on (API v3)."""
+        normalized_kind = self._normalize_media_kind(media_kind)
+        payload: dict[str, Any] = {
+            "source": source,
+            "query": query,
+            "offset": offset,
+            "limit": limit,
+        }
+        if normalized_kind == "video":
+            payload["media_kind"] = normalized_kind
+        return await self._request(
+            "POST",
+            "/api/integration/catalog/search",
+            payload=payload,
+            timeout=45,
+        )
+
+    async def async_source_discovery(
+        self, source: str, *, limit: int = 20
+    ) -> dict[str, Any]:
+        """Fetch discovery sections for one catalog source (API v3)."""
+        query = urlencode({"source": source, "limit": limit})
+        return await self._request(
+            "GET",
+            f"/api/integration/catalog/discovery?{query}",
+            timeout=45,
+        )
+
+    async def async_podcast_feed(self, url: str) -> dict[str, Any]:
+        """Fetch episodes from a podcast show (API v3)."""
+        return await self._request(
+            "POST",
+            "/api/integration/podcast/feed",
+            payload={"url": url},
+            timeout=30,
+        )
+
+    async def async_nct_quality(self) -> dict[str, Any]:
+        """Fetch the current NCT audio quality preference."""
+        return await self._request("GET", "/api/integration/nct/quality", timeout=10)
+
+    async def async_set_nct_quality(self, quality: str) -> dict[str, Any]:
+        """Update the add-on NCT audio quality preference."""
+        return await self._request(
+            "POST",
+            "/api/integration/nct/quality",
+            payload={"quality": quality},
+            timeout=15,
         )
 
     async def async_control(

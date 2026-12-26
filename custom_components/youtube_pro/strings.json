@@ -8,7 +8,8 @@
         "data": {
           "url": "Add-on URL (auto or custom)",
           "token": "Integration token",
-          "default_entity_id": "Default Media Browser speaker"
+          "default_entity_id": "Default Media Browser speaker",
+          "search_source": "Media Browser search source"
         }
       },
       "reauth_confirm": {
@@ -34,9 +35,10 @@
     "step": {
       "init": {
         "title": "Media Browser playback",
-        "description": "Choose the physical media_player used for music or video from the YouTube Pro Media Browser entity.",
+        "description": "Choose the physical media_player for YouTube Pro audio/video and the source used by Media Browser Search.",
         "data": {
-          "default_entity_id": "Default speaker"
+          "default_entity_id": "Default speaker",
+          "search_source": "Media Browser search source"
         }
       }
     }
@@ -66,6 +68,15 @@
           "direct": "Direct",
           "relay": "Relay",
           "mixed": "Mixed"
+        }
+      },
+      "audio_quality": {
+        "name": "NCT audio quality",
+        "state": {
+          "auto": "Auto",
+          "128": "128 kbps MP3",
+          "320": "320 kbps MP3",
+          "lossless": "Lossless"
         }
       }
     }

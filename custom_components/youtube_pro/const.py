@@ -9,6 +9,7 @@ LOGGER = logging.getLogger(__package__)
 CONF_TOKEN = "token"
 CONF_CONFIG_ENTRY_ID = "config_entry_id"
 CONF_DEFAULT_ENTITY_ID = "default_entity_id"
+CONF_SEARCH_SOURCE = "search_source"
 ADDON_PORT = 2032
 ADDON_SLUG = "youtube_pro_addon"
 AUTO_URL = "auto"
@@ -25,3 +26,8 @@ SERVICE_RESUME = "resume"
 
 REPEAT_MODES = ("off", "all", "one")
 TIMER_TYPES = ("play", "stop")
+
+DEFAULT_SEARCH_SOURCE = "youtube"
+SEARCH_SOURCES = ("youtube", "zing", "nhaccuatui", "radio", "podcast")
+NCT_QUALITIES = ("auto", "128", "320", "lossless")
+SERVICE_SET_QUALITY = "set_quality"

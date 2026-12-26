@@ -8,7 +8,8 @@
         "data": {
           "url": "URL add-on (auto hoặc tùy chỉnh)",
           "token": "Integration token",
-          "default_entity_id": "Loa mặc định cho Media Browser"
+          "default_entity_id": "Loa mặc định cho Media Browser",
+          "search_source": "Nguồn tìm kiếm Media Browser"
         }
       },
       "reauth_confirm": {
@@ -34,9 +35,10 @@
     "step": {
       "init": {
         "title": "Phát từ Media Browser",
-        "description": "Chọn media_player vật lý sẽ nhận nhạc hoặc video từ entity YouTube Pro Media Browser.",
+        "description": "Chọn media_player vật lý nhận nhạc/video và nguồn mà ô Search của Media Browser sẽ tìm.",
         "data": {
-          "default_entity_id": "Loa mặc định"
+          "default_entity_id": "Loa mặc định",
+          "search_source": "Nguồn tìm kiếm Media Browser"
         }
       }
     }
@@ -66,6 +68,15 @@
           "direct": "Trực tiếp",
           "relay": "Relay",
           "mixed": "Hỗn hợp"
+        }
+      },
+      "audio_quality": {
+        "name": "Chất lượng âm thanh NCT",
+        "state": {
+          "auto": "Tự động",
+          "128": "128 kbps MP3",
+          "320": "320 kbps MP3",
+          "lossless": "Lossless"
         }
       }
     }

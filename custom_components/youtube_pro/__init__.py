@@ -19,12 +19,14 @@ from .const import (
     CONF_CONFIG_ENTRY_ID,
     CONF_TOKEN,
     DOMAIN,
+    NCT_QUALITIES,
     REPEAT_MODES,
     SERVICE_ENQUEUE,
     SERVICE_PAUSE,
     SERVICE_PLAY,
     SERVICE_PLAY_PLAYLIST,
     SERVICE_RESUME,
+    SERVICE_SET_QUALITY,
     SERVICE_SET_TIMER,
     SERVICE_START_RADIO,
     TIMER_TYPES,
@@ -42,10 +44,18 @@ def media_player_entity(value: Any) -> str:
     return entity_id
 
 
+def media_player_targets(value: Any) -> list[str]:
+    """Validate one or more media_player entity IDs for group playback."""
+    values = cv.ensure_list(value)
+    if not values:
+        raise vol.Invalid("Expected at least one media_player entity")
+    return [media_player_entity(item) for item in values]
+
+
 PLAY_SCHEMA = vol.Schema(
     {
         vol.Optional(CONF_CONFIG_ENTRY_ID): cv.string,
-        vol.Required(ATTR_ENTITY_ID): media_player_entity,
+        vol.Required(ATTR_ENTITY_ID): media_player_targets,
         vol.Required("url"): cv.url,
         vol.Optional("title", default="YouTube"): cv.string,
         vol.Optional("media_kind", default="audio"): vol.In(("audio", "video")),
@@ -57,11 +67,18 @@ PLAY_SCHEMA = vol.Schema(
 PLAY_PLAYLIST_SCHEMA = vol.Schema(
     {
         vol.Optional(CONF_CONFIG_ENTRY_ID): cv.string,
-        vol.Required(ATTR_ENTITY_ID): media_player_entity,
+        vol.Required(ATTR_ENTITY_ID): media_player_targets,
         vol.Required("playlist_name"): cv.string,
         vol.Optional("index", default=0): vol.All(vol.Coerce(int), vol.Range(min=0)),
         vol.Optional("repeat", default="all"): vol.In(REPEAT_MODES),
         vol.Optional("shuffle", default=False): cv.boolean,
+    }
+)
+
+SET_QUALITY_SCHEMA = vol.Schema(
+    {
+        vol.Optional(CONF_CONFIG_ENTRY_ID): cv.string,
+        vol.Required("quality"): vol.In(NCT_QUALITIES),
     }
 )
 
@@ -151,6 +168,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
             SERVICE_ENQUEUE,
             SERVICE_START_RADIO,
             SERVICE_SET_TIMER,
+            SERVICE_SET_QUALITY,
             SERVICE_PAUSE,
             SERVICE_RESUME,
         )
@@ -159,28 +177,32 @@ async def async_register_services(hass: HomeAssistant) -> None:
 
     async def async_play(call: ServiceCall) -> None:
         coordinator = coordinator_for_call(hass, call)
+        targets = call.data[ATTR_ENTITY_ID]
         await refresh_after_service(
             coordinator,
             coordinator.api.async_play(
-                call.data[ATTR_ENTITY_ID],
+                targets[0],
                 call.data["url"],
                 call.data["title"],
                 call.data["repeat"],
                 call.data["shuffle"],
                 media_kind=call.data["media_kind"],
+                entities=targets if len(targets) > 1 else None,
             ),
         )
 
     async def async_play_playlist(call: ServiceCall) -> None:
         coordinator = coordinator_for_call(hass, call)
+        targets = call.data[ATTR_ENTITY_ID]
         await refresh_after_service(
             coordinator,
             coordinator.api.async_play_playlist(
-                call.data[ATTR_ENTITY_ID],
+                targets[0],
                 call.data["playlist_name"],
                 call.data["index"],
                 call.data["repeat"],
                 call.data["shuffle"],
+                entities=targets if len(targets) > 1 else None,
             ),
         )
 
@@ -233,6 +255,13 @@ async def async_register_services(hass: HomeAssistant) -> None:
             coordinator.api.async_set_timer(payload),
         )
 
+    async def async_set_quality(call: ServiceCall) -> None:
+        coordinator = coordinator_for_call(hass, call)
+        await refresh_after_service(
+            coordinator,
+            coordinator.api.async_set_nct_quality(call.data["quality"]),
+        )
+
     async def async_pause(call: ServiceCall) -> None:
         coordinator = coordinator_for_call(hass, call)
         await refresh_after_service(
@@ -247,9 +276,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
             coordinator.api.async_control(call.data[ATTR_ENTITY_ID], "play"),
         )
 
-    hass.services.async_register(
-        DOMAIN, SERVICE_PLAY, async_play, schema=PLAY_SCHEMA
-    )
+    hass.services.async_register(DOMAIN, SERVICE_PLAY, async_play, schema=PLAY_SCHEMA)
     hass.services.async_register(
         DOMAIN,
         SERVICE_PLAY_PLAYLIST,
@@ -269,6 +296,12 @@ async def async_register_services(hass: HomeAssistant) -> None:
         DOMAIN, SERVICE_SET_TIMER, async_set_timer, schema=SET_TIMER_SCHEMA
     )
     hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_QUALITY,
+        async_set_quality,
+        schema=SET_QUALITY_SCHEMA,
+    )
+    hass.services.async_register(
         DOMAIN, SERVICE_PAUSE, async_pause, schema=CONTROL_SCHEMA
     )
     hass.services.async_register(
@@ -276,9 +309,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
     )
 
 
-async def async_setup_entry(
-    hass: HomeAssistant, entry: YouTubeProConfigEntry
-) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: YouTubeProConfigEntry) -> bool:
     """Set up YouTube Pro from a config entry."""
     api = YouTubeProApi(
         async_get_clientsession(hass),
@@ -288,14 +319,18 @@ async def async_setup_entry(
     coordinator = YouTubeProCoordinator(hass, entry, api)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
+    entry.async_on_unload(entry.add_update_listener(async_reload_entry))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await async_register_services(hass)
     return True
 
 
-async def async_unload_entry(
-    hass: HomeAssistant, entry: ConfigEntry
-) -> bool:
+async def async_reload_entry(hass: HomeAssistant, entry: YouTubeProConfigEntry) -> None:
+    """Reload the config entry after option changes."""
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
@@ -305,6 +340,7 @@ async def async_unload_entry(
             SERVICE_ENQUEUE,
             SERVICE_START_RADIO,
             SERVICE_SET_TIMER,
+            SERVICE_SET_QUALITY,
             SERVICE_PAUSE,
             SERVICE_RESUME,
         ):

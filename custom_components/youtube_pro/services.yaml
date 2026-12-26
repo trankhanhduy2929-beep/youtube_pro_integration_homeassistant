@@ -1,6 +1,6 @@
 play:
-  name: Phát URL YouTube
-  description: Resolve và phát một URL YouTube trên media_player qua playback engine của add-on.
+  name: Phát URL
+  description: Resolve và phát URL YouTube, NhacCuaTui, Zing MP3, radio hoặc podcast trên một hoặc nhiều media_player qua playback engine của add-on.
   fields:
     config_entry_id:
       name: Config entry
@@ -9,13 +9,15 @@ play:
         config_entry:
           integration: youtube_pro
     entity_id:
-      name: Thiết bị phát
+      name: Thiết bị phát (một hoặc nhiều loa)
+      description: Chọn nhiều loa để add-on tạo nhóm phát đồng bộ.
       required: true
       selector:
         entity:
           domain: media_player
+          multiple: true
     url:
-      name: URL YouTube
+      name: URL nguồn phát
       required: true
       selector:
         text:
@@ -49,7 +51,7 @@ play:
 
 play_playlist:
   name: Phát playlist add-on
-  description: Phát playlist đã lưu trong YouTube Pro trên media_player.
+  description: Phát playlist đã lưu trong YouTube Pro trên một loa hoặc nhóm nhiều loa.
   fields:
     config_entry_id:
       name: Config entry
@@ -57,11 +59,13 @@ play_playlist:
         config_entry:
           integration: youtube_pro
     entity_id:
-      name: Thiết bị phát
+      name: Thiết bị phát (một hoặc nhiều loa)
+      description: Chọn nhiều loa để add-on tạo nhóm phát đồng bộ.
       required: true
       selector:
         entity:
           domain: media_player
+          multiple: true
     playlist_name:
       name: Tên playlist
       required: true
@@ -92,7 +96,7 @@ play_playlist:
 
 enqueue:
   name: Thêm vào hàng chờ
-  description: Thêm URL YouTube vào phiên phát của loa hoặc hàng chờ chung.
+  description: Thêm URL YouTube, NhacCuaTui, Zing MP3, radio hoặc podcast vào phiên phát của loa hoặc hàng chờ chung.
   fields:
     config_entry_id:
       name: Config entry
@@ -106,7 +110,7 @@ enqueue:
         entity:
           domain: media_player
     url:
-      name: URL YouTube
+      name: URL nguồn phát
       required: true
       selector:
         text:
@@ -265,6 +269,30 @@ set_timer:
           max: 720
           unit_of_measurement: phút
           mode: box
+
+set_quality:
+  name: Chọn chất lượng âm thanh NCT
+  description: Đổi chất lượng phát NCT trong add-on (Tự động ưu tiên 320kbps, 128kbps, 320kbps hoặc Lossless nếu tài khoản VIP có quyền).
+  fields:
+    config_entry_id:
+      name: Config entry
+      selector:
+        config_entry:
+          integration: youtube_pro
+    quality:
+      name: Chất lượng
+      required: true
+      selector:
+        select:
+          options:
+            - label: Tự động (ưu tiên 320kbps)
+              value: auto
+            - label: 128 kbps MP3
+              value: "128"
+            - label: 320 kbps MP3
+              value: "320"
+            - label: Lossless / FLAC
+              value: lossless
 
 pause:
   name: Tạm dừng phiên phát

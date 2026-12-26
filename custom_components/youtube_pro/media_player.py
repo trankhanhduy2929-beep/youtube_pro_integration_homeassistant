@@ -17,7 +17,6 @@ from homeassistant.components.media_player.const import (
     MediaType,
     RepeatMode,
 )
-from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
@@ -25,17 +24,44 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api import YouTubeProApiError
-from .const import CONF_DEFAULT_ENTITY_ID, DOMAIN
+from .const import (
+    CONF_DEFAULT_ENTITY_ID,
+    CONF_SEARCH_SOURCE,
+    DEFAULT_SEARCH_SOURCE,
+    DOMAIN,
+    SEARCH_SOURCES,
+)
 from .coordinator import YouTubeProConfigEntry, YouTubeProCoordinator
 from .media_source import (
     MEDIA_KIND_AUDIO,
     MEDIA_KIND_VIDEO,
     YouTubeProMediaSource,
     _decode_identifier,
+    _podcast_show_item,
     _track_item,
 )
 
 MEDIA_SOURCE_PREFIX = f"media-source://{DOMAIN}"
+
+
+def _title_for_url(url: str, media_kind: str) -> str:
+    """Return a readable title for a supported source URL."""
+    lower = url.casefold()
+    if media_kind == MEDIA_KIND_VIDEO:
+        if "nhaccuatui." in lower:
+            return "NhacCuaTui MV"
+        if "zingmp3." in lower or "zing.vn" in lower:
+            return "Zing MP3 Video"
+        return "YouTube Video"
+    if "nhaccuatui." in lower:
+        return "NhacCuaTui"
+    if "zingmp3." in lower or "zing.vn" in lower:
+        return "Zing MP3"
+    if "radio.youtube-pro.invalid" in lower:
+        return "Radio Browser"
+    if "podcast.youtube-pro.invalid" in lower:
+        return "Podcast"
+    return "YouTube Music"
 
 
 async def async_setup_entry(
@@ -47,9 +73,7 @@ async def async_setup_entry(
     async_add_entities([YouTubeProPlayer(entry.runtime_data, entry)])
 
 
-class YouTubeProPlayer(
-    CoordinatorEntity[YouTubeProCoordinator], MediaPlayerEntity
-):
+class YouTubeProPlayer(CoordinatorEntity[YouTubeProCoordinator], MediaPlayerEntity):
     """Bridge Home Assistant Media Browser to a selected physical speaker."""
 
     _attr_has_entity_name = True
@@ -86,9 +110,7 @@ class YouTubeProPlayer(
             configuration_url=coordinator.api.base_url,
             entry_type=DeviceEntryType.SERVICE,
         )
-        self._media_source = YouTubeProMediaSource(
-            coordinator.hass, coordinator
-        )
+        self._media_source = YouTubeProMediaSource(coordinator.hass, coordinator)
 
     @property
     def target_entity_id(self) -> str:
@@ -152,9 +174,7 @@ class YouTubeProPlayer(
     def media_duration(self) -> int | None:
         """Return current duration."""
         duration = int(
-            self.session.get("last_duration")
-            or self.current_track.get("duration")
-            or 0
+            self.session.get("last_duration") or self.current_track.get("duration") or 0
         )
         return duration or None
 
@@ -192,13 +212,32 @@ class YouTubeProPlayer(
             return RepeatMode.OFF
 
     @property
+    def search_source(self) -> str:
+        """Return the media source used by native Media Browser search."""
+        source = (
+            str(
+                self.entry.options.get(CONF_SEARCH_SOURCE)
+                or self.entry.data.get(CONF_SEARCH_SOURCE)
+                or DEFAULT_SEARCH_SOURCE
+            )
+            .strip()
+            .casefold()
+        )
+        return source if source in SEARCH_SOURCES else DEFAULT_SEARCH_SOURCE
+
+    @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Expose the physical playback target and source context."""
+        data = self.coordinator.data
         return {
             "target_entity_id": self.target_entity_id or None,
             "source_name": self.session.get("source_name"),
             "track_index": self.session.get("index"),
             "track_count": self.session.get("track_count"),
+            "search_source": self.search_source,
+            "addon_version": data.get("version"),
+            "nct_quality": data.get("nct_quality"),
+            "playback_groups": list((data.get("playback_groups") or {}).keys()),
         }
 
     def _target_or_raise(self) -> str:
@@ -239,36 +278,66 @@ class YouTubeProPlayer(
         return result
 
     async def async_search_media(self, query: SearchMediaQuery) -> SearchMedia:
-        """Search YouTube directly from Home Assistant Media Browser."""
+        """Search the configured catalog source from Media Browser."""
         search_query = query.search_query.strip()
         if not search_query:
             return SearchMedia(result=[])
         media_kind = self._search_media_kind(query)
+        source = self.search_source
         try:
             if media_kind == MEDIA_KIND_VIDEO:
                 payload = await self.coordinator.api.async_search(
                     search_query, limit=20, media_kind=media_kind
                 )
-            else:
+                return SearchMedia(
+                    result=[
+                        item
+                        for track in payload.get("results") or []
+                        if (item := _track_item(track, media_kind=media_kind))
+                        is not None
+                    ]
+                )
+            if source == "youtube":
                 payload = await self.coordinator.api.async_search(
                     search_query, limit=20
                 )
+                return SearchMedia(
+                    result=[
+                        item
+                        for track in payload.get("results") or []
+                        if (item := _track_item(track, media_kind=MEDIA_KIND_AUDIO))
+                        is not None
+                    ]
+                )
+            payload = await self.coordinator.api.async_source_search(
+                source, search_query, limit=20
+            )
         except YouTubeProApiError as error:
             raise HomeAssistantError(str(error)) from error
-        return SearchMedia(
-            result=[
-                item
-                for track in payload.get("results") or []
-                if (item := _track_item(track, media_kind=media_kind)) is not None
-            ]
-        )
+        results = []
+        for track in payload.get("results") or []:
+            if not isinstance(track, dict):
+                continue
+            url = str(track.get("url") or "")
+            if source == "podcast" and (
+                track.get("item_type") == "show" or "/show/" in url
+            ):
+                item = _podcast_show_item(track)
+            else:
+                item = _track_item(track, media_kind=MEDIA_KIND_AUDIO)
+            if item is not None:
+                results.append(item)
+        return SearchMedia(result=results)
 
     def _search_media_kind(self, query: SearchMediaQuery) -> str:
         """Infer whether native Media Browser search targets audio or video."""
         media_type = str(query.media_content_type or "").casefold()
         if media_type in {MediaType.VIDEO.value, MediaType.MOVIE.value}:
             return MEDIA_KIND_VIDEO
-        if query.media_filter_classes and MediaClass.VIDEO in query.media_filter_classes:
+        if (
+            query.media_filter_classes
+            and MediaClass.VIDEO in query.media_filter_classes
+        ):
             return MEDIA_KIND_VIDEO
         identifier = self._media_identifier(query.media_content_id or "")
         if identifier == "videos" or identifier.startswith("video-"):
@@ -309,70 +378,53 @@ class YouTubeProPlayer(
             )
             return
 
-        if kind == "track" and separator:
+        if kind in {"track", "source-track", "podcast-show"} and separator:
             url = _decode_identifier(encoded)
             await self._async_api_operation(
                 self.coordinator.api.async_play(
                     target,
                     url,
-                    "YouTube Music",
+                    _title_for_url(url, MEDIA_KIND_AUDIO),
                     self.repeat.value,
                     self.shuffle,
+                    media_kind=MEDIA_KIND_AUDIO,
                 )
             )
             return
 
         if kind == "video-track" and separator:
             url = _decode_identifier(encoded)
+            title = _title_for_url(url, MEDIA_KIND_VIDEO)
             await self._async_api_operation(
                 self.coordinator.api.async_play(
                     target,
                     url,
-                    "YouTube Video",
+                    title,
                     self.repeat.value,
                     self.shuffle,
                     media_kind=MEDIA_KIND_VIDEO,
-                    track={"url": url, "title": "YouTube Video"},
+                    track={"url": url, "title": title},
                 )
             )
             return
 
-        if identifier.startswith(
-            (
-                "https://youtube.com/",
-                "https://www.youtube.com/",
-                "https://youtu.be/",
-                "https://music.youtube.com/",
-            )
-        ):
+        if identifier.startswith(("https://", "http://")):
             media_kind = (
                 MEDIA_KIND_VIDEO
                 if str(media_type).casefold()
                 in {MediaType.VIDEO.value, MediaType.MOVIE.value}
                 else MEDIA_KIND_AUDIO
             )
+            title = _title_for_url(identifier, media_kind)
             await self._async_api_operation(
                 self.coordinator.api.async_play(
                     target,
                     identifier,
-                    "YouTube Music",
+                    title,
                     self.repeat.value,
                     self.shuffle,
                     media_kind=media_kind,
                 )
-            )
-            return
-
-        if identifier.startswith(("http://", "https://")):
-            await self.hass.services.async_call(
-                "media_player",
-                "play_media",
-                {
-                    ATTR_ENTITY_ID: target,
-                    "media_content_id": identifier,
-                    "media_content_type": str(media_type),
-                },
-                blocking=True,
             )
             return
 

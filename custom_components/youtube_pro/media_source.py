@@ -24,6 +24,13 @@ MAX_BROWSE_TRACKS = 200
 MEDIA_KIND_AUDIO = "audio"
 MEDIA_KIND_VIDEO = "video"
 
+SOURCE_LABELS = {
+    "zing": "Zing MP3",
+    "nhaccuatui": "NhacCuaTui",
+    "radio": "Radio Browser",
+    "podcast": "Podcast",
+}
+
 DEFAULT_VIDEO_DISCOVERY = (
     {"title": "Thịnh hành", "query": "video thịnh hành Việt Nam"},
     {"title": "Âm nhạc", "query": "music video Việt Nam mới nhất"},
@@ -112,6 +119,25 @@ def _track_item(
     )
 
 
+def _podcast_show_item(track: dict[str, Any]) -> BrowseMediaSource | None:
+    url = str(track.get("url") or "").strip()
+    if not url:
+        return None
+    title = str(track.get("title") or "Podcast")
+    channel = str(track.get("channel") or "").strip()
+    if channel:
+        title = f"{title} · {channel}"
+    return _source_item(
+        f"podcast-show/{_encode_identifier(url)}",
+        title,
+        media_class=MediaClass.PODCAST,
+        media_type=MediaType.PODCAST,
+        can_play=False,
+        can_expand=True,
+        thumbnail=str(track.get("thumbnail") or ""),
+    )
+
+
 def _track_children(
     tracks: Iterable[dict[str, Any]], playlist_name: str | None = None
 ) -> list[BrowseMediaSource]:
@@ -161,9 +187,7 @@ class YouTubeProMediaSource(MediaSource):
 
     name = "YouTube Pro"
 
-    def __init__(
-        self, hass: HomeAssistant, coordinator: YouTubeProCoordinator
-    ) -> None:
+    def __init__(self, hass: HomeAssistant, coordinator: YouTubeProCoordinator) -> None:
         super().__init__(DOMAIN)
         self.hass = hass
         self.coordinator = coordinator
@@ -204,9 +228,7 @@ class YouTubeProMediaSource(MediaSource):
                         else _normalize_media_kind(selected_track.get("media_kind"))
                     )
                 except (IndexError, KeyError, TypeError, ValueError) as error:
-                    raise Unresolvable(
-                        "Không tìm thấy mục trong playlist"
-                    ) from error
+                    raise Unresolvable("Không tìm thấy mục trong playlist") from error
             else:
                 raise Unresolvable("Mục Media Browser này không thể phát trực tiếp")
 
@@ -254,6 +276,17 @@ class YouTubeProMediaSource(MediaSource):
                 )
             if kind == "videos" and not encoded:
                 return await self._async_video_directory()
+            if kind == "source" and encoded:
+                return await self._async_source(encoded)
+            if kind == "source-section" and encoded:
+                source, _, raw_title = encoded.partition("/")
+                if not raw_title:
+                    raise BrowseError("Mục nguồn nhạc không hợp lệ")
+                return await self._async_source_section(
+                    source, _decode_identifier(raw_title)
+                )
+            if kind == "podcast-show" and encoded:
+                return await self._async_podcast_show(_decode_identifier(encoded))
             if kind == "search" and encoded:
                 return await self._async_search(
                     _decode_identifier(encoded), MEDIA_KIND_AUDIO
@@ -290,6 +323,17 @@ class YouTubeProMediaSource(MediaSource):
                 media_class=MediaClass.DIRECTORY,
                 media_type=MediaType.VIDEO,
             ),
+            *[
+                _source_item(
+                    f"source/{source}",
+                    label,
+                    media_class=MediaClass.DIRECTORY,
+                    media_type=(
+                        MediaType.PODCAST if source == "podcast" else MediaType.MUSIC
+                    ),
+                )
+                for source, label in SOURCE_LABELS.items()
+            ],
             _source_item(
                 "playlists",
                 f"Playlist của bạn ({playlist_count})",
@@ -319,6 +363,112 @@ class YouTubeProMediaSource(MediaSource):
             can_expand=True,
             children_media_class=MediaClass.DIRECTORY,
             children=children,
+        )
+
+    async def _async_source(self, source: str) -> BrowseMediaSource:
+        """Browse discovery sections for one catalog source."""
+        key = str(source or "").strip().casefold()
+        if key not in SOURCE_LABELS:
+            raise BrowseError("Nguồn nhạc không hợp lệ")
+        payload = await self.api.async_source_discovery(key, limit=20)
+        children = []
+        for section in payload.get("sections") or []:
+            if not isinstance(section, dict):
+                continue
+            title = str(section.get("title") or key)
+            if not any(
+                isinstance(track, dict) and track.get("url")
+                for track in section.get("tracks") or []
+            ):
+                continue
+            children.append(
+                _source_item(
+                    f"source-section/{key}/{_encode_identifier(title)}",
+                    title,
+                    media_class=MediaClass.DIRECTORY,
+                    media_type=(
+                        MediaType.PODCAST if key == "podcast" else MediaType.MUSIC
+                    ),
+                )
+            )
+        if not children:
+            raise BrowseError(f"Nguồn {SOURCE_LABELS[key]} chưa có nội dung")
+        return self._collection(
+            f"source/{key}",
+            SOURCE_LABELS[key],
+            children,
+            media_type=MediaType.PODCAST if key == "podcast" else MediaType.MUSIC,
+        )
+
+    async def _async_source_section(
+        self, source: str, section_title: str
+    ) -> BrowseMediaSource:
+        """Browse one discovery section from a catalog source."""
+        key = str(source or "").strip().casefold()
+        if key not in SOURCE_LABELS:
+            raise BrowseError("Nguồn nhạc không hợp lệ")
+        payload = await self.api.async_source_discovery(key, limit=20)
+        section = next(
+            (
+                item
+                for item in payload.get("sections") or []
+                if isinstance(item, dict)
+                and str(item.get("title") or key) == section_title
+            ),
+            None,
+        )
+        if not section:
+            raise BrowseError("Không tìm thấy mục trong nguồn nhạc")
+        tracks = [
+            dict(track)
+            for track in section.get("tracks") or []
+            if isinstance(track, dict) and track.get("url")
+        ]
+        identifier = f"source-section/{key}/{_encode_identifier(section_title)}"
+        if key == "podcast":
+            children = []
+            for track in tracks:
+                url = str(track.get("url") or "")
+                if track.get("item_type") == "show" or "/show/" in url:
+                    item = _podcast_show_item(track)
+                else:
+                    item = _track_item(track, media_kind=MEDIA_KIND_AUDIO)
+                if item:
+                    children.append(item)
+            return BrowseMediaSource(
+                domain=DOMAIN,
+                identifier=identifier,
+                media_class=MediaClass.PODCAST,
+                media_content_type=MediaType.PODCAST,
+                title=section_title,
+                can_play=False,
+                can_expand=True,
+                children_media_class=MediaClass.PODCAST,
+                children=children,
+            )
+        return self._track_collection(
+            identifier,
+            section_title,
+            {"tracks": tracks, "total": len(tracks), "has_more": False},
+            media_kind=MEDIA_KIND_AUDIO,
+        )
+
+    async def _async_podcast_show(self, show_url: str) -> BrowseMediaSource:
+        """Browse episodes of a podcast show."""
+        payload = await self.api.async_podcast_feed(show_url)
+        tracks = [
+            dict(track)
+            for track in payload.get("tracks") or []
+            if isinstance(track, dict) and track.get("url")
+        ]
+        title = (
+            str(tracks[0].get("channel") or "").strip() if tracks else ""
+        ) or "Podcast"
+        return self._track_collection(
+            f"podcast-show/{_encode_identifier(show_url)}",
+            title,
+            {"tracks": tracks, "total": len(tracks), "has_more": False},
+            media_kind=MEDIA_KIND_AUDIO,
         )
 
     async def _async_playlists(self) -> BrowseMediaSource:
@@ -408,9 +558,7 @@ class YouTubeProMediaSource(MediaSource):
             "videos", "Video YouTube", entries, MEDIA_KIND_VIDEO
         )
 
-    async def _async_search(
-        self, query: str, media_kind: str
-    ) -> BrowseMediaSource:
+    async def _async_search(self, query: str, media_kind: str) -> BrowseMediaSource:
         if media_kind == MEDIA_KIND_VIDEO:
             payload = await self.api.async_search(
                 query, limit=20, media_kind=media_kind

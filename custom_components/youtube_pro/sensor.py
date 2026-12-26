@@ -83,9 +83,22 @@ SENSORS: tuple[YouTubeProSensorDescription, ...] = (
         value_fn=lambda data: data.get("active_session_count", 0),
         attributes_fn=lambda data: {
             "sessions": data.get("sessions") or {},
+            "playback_groups": data.get("playback_groups") or {},
             "queue_count": data.get("queue_count", 0),
             "timer_count": data.get("timer_count", 0),
             "playlists": data.get("playlists") or [],
+        },
+    ),
+    YouTubeProSensorDescription(
+        key="audio_quality",
+        translation_key="audio_quality",
+        icon="mdi:music-circle",
+        device_class=SensorDeviceClass.ENUM,
+        options=["auto", "128", "320", "lossless"],
+        value_fn=lambda data: str(data.get("nct_quality") or "auto"),
+        attributes_fn=lambda data: {
+            "nct_account": data.get("nct_account") or {},
+            "sources": data.get("sources") or [],
         },
     ),
     YouTubeProSensorDescription(
@@ -112,9 +125,7 @@ async def async_setup_entry(
     )
 
 
-class YouTubeProSensor(
-    CoordinatorEntity[YouTubeProCoordinator], SensorEntity
-):
+class YouTubeProSensor(CoordinatorEntity[YouTubeProCoordinator], SensorEntity):
     """Representation of an add-on diagnostic sensor."""
 
     _attr_entity_category = EntityCategory.DIAGNOSTIC
