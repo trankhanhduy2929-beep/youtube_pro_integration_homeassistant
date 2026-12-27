@@ -294,6 +294,28 @@ set_quality:
             - label: Lossless / FLAC
               value: lossless
 
+clear_session:
+  name: Xóa phiên phát của loa
+  description: Xóa phiên YouTube Pro của một loa (kể cả phiên cũ/stopped hoặc entity đã mất), không gửi lệnh dừng tới loa và không đụng nhạc do ứng dụng khác đang phát.
+  fields:
+    config_entry_id:
+      name: Config entry
+      selector:
+        config_entry:
+          integration: youtube_pro
+    entity_id:
+      name: Thiết bị phát cần xóa phiên
+      required: true
+      selector:
+        entity:
+          domain: media_player
+    stop_player:
+      name: Dừng loa
+      description: Mặc định tắt để không cắt nhạc của ứng dụng khác; bật nếu muốn gửi media_stop sau khi xóa.
+      default: false
+      selector:
+        boolean:
+
 pause:
   name: Tạm dừng phiên phát
   description: Tạm dừng phiên phát YouTube Pro đang chạy trên media_player.

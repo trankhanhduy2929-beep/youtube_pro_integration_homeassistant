@@ -71,7 +71,7 @@ class YouTubeProApi:
                 except YouTubeProApiError:
                     if response.status in (404, 405):
                         raise YouTubeProApiError(
-                            "Add-on chưa hỗ trợ API này; hãy cập nhật YouTube Pro add-on 5.25.0 trở lên"
+                            "Add-on chưa hỗ trợ API này; hãy cập nhật YouTube Pro add-on 5.26.0 trở lên"
                         ) from None
                     raise
                 if response.status in (401, 403):
@@ -380,6 +380,20 @@ class YouTubeProApi:
             "/api/integration/nct/quality",
             payload={"quality": quality},
             timeout=15,
+        )
+
+    async def async_clear_session(
+        self,
+        entity_id: str,
+        *,
+        stop_player: bool = False,
+    ) -> dict[str, Any]:
+        """Remove one add-on playback session without touching external playback."""
+        return await self._request(
+            "POST",
+            "/api/integration/playback/clear",
+            payload={"entity_id": entity_id, "stop_player": bool(stop_player)},
+            timeout=20,
         )
 
     async def async_control(

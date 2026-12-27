@@ -21,6 +21,7 @@ from .const import (
     DOMAIN,
     NCT_QUALITIES,
     REPEAT_MODES,
+    SERVICE_CLEAR_SESSION,
     SERVICE_ENQUEUE,
     SERVICE_PAUSE,
     SERVICE_PLAY,
@@ -79,6 +80,14 @@ SET_QUALITY_SCHEMA = vol.Schema(
     {
         vol.Optional(CONF_CONFIG_ENTRY_ID): cv.string,
         vol.Required("quality"): vol.In(NCT_QUALITIES),
+    }
+)
+
+CLEAR_SESSION_SCHEMA = vol.Schema(
+    {
+        vol.Optional(CONF_CONFIG_ENTRY_ID): cv.string,
+        vol.Required(ATTR_ENTITY_ID): media_player_entity,
+        vol.Optional("stop_player", default=False): cv.boolean,
     }
 )
 
@@ -169,6 +178,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
             SERVICE_START_RADIO,
             SERVICE_SET_TIMER,
             SERVICE_SET_QUALITY,
+            SERVICE_CLEAR_SESSION,
             SERVICE_PAUSE,
             SERVICE_RESUME,
         )
@@ -262,6 +272,16 @@ async def async_register_services(hass: HomeAssistant) -> None:
             coordinator.api.async_set_nct_quality(call.data["quality"]),
         )
 
+    async def async_clear_session(call: ServiceCall) -> None:
+        coordinator = coordinator_for_call(hass, call)
+        await refresh_after_service(
+            coordinator,
+            coordinator.api.async_clear_session(
+                call.data[ATTR_ENTITY_ID],
+                stop_player=call.data["stop_player"],
+            ),
+        )
+
     async def async_pause(call: ServiceCall) -> None:
         coordinator = coordinator_for_call(hass, call)
         await refresh_after_service(
@@ -300,6 +320,12 @@ async def async_register_services(hass: HomeAssistant) -> None:
         SERVICE_SET_QUALITY,
         async_set_quality,
         schema=SET_QUALITY_SCHEMA,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_CLEAR_SESSION,
+        async_clear_session,
+        schema=CLEAR_SESSION_SCHEMA,
     )
     hass.services.async_register(
         DOMAIN, SERVICE_PAUSE, async_pause, schema=CONTROL_SCHEMA
@@ -341,6 +367,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             SERVICE_START_RADIO,
             SERVICE_SET_TIMER,
             SERVICE_SET_QUALITY,
+            SERVICE_CLEAR_SESSION,
             SERVICE_PAUSE,
             SERVICE_RESUME,
         ):

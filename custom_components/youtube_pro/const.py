@@ -31,3 +31,4 @@ DEFAULT_SEARCH_SOURCE = "youtube"
 SEARCH_SOURCES = ("youtube", "zing", "nhaccuatui", "radio", "podcast")
 NCT_QUALITIES = ("auto", "128", "320", "lossless")
 SERVICE_SET_QUALITY = "set_quality"
+SERVICE_CLEAR_SESSION = "clear_session"
